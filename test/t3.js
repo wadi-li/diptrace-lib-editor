@@ -1,0 +1,23 @@
+const DT=require(__dirname+'/../src/core.js'); const fs=require('fs');
+const f=process.argv[2];
+const u8=new Uint8Array(fs.readFileSync(f)); const {text}=DT.decode(u8,'auto'); const lib=DT.load(text);
+const a=lib.comps[0], b=lib.comps[5];
+let tx=DT.begin(lib,'t'); DT.touch(tx,a);
+DT.setVal(a,'Value','NEW "VAL"\nx'); DT.setVal(a,'UF:Новое поле','https://x.ru',{type:1}); DT.setVal(a,'UF:Desc','#DEL'.replace('#DEL','Описание Ω'));
+DT.setVal(a,'Verification','yynn'); DT.setVal(a,'PatPossibleNames','SOP8 | TSSOP8'); DT.setVal(a,'Subfolder','Новая');
+lib.subfolders.push('Новая'); DT.setVal(a,'Model3DVar','%maindir%\\x.step');
+const c=DT.cloneComp(lib,b,tx); DT.setVal(c,'Name','CLONE_1'); DT.touch(tx,b); b.status='del';
+a.cat=b.id; lib.hint='Тест';
+console.log('commit',DT.commit(lib,tx));
+const tpl=[{n:'p/n',t:0,v:'{Value}',scope:'CP'},{n:'Z_added',t:1,v:'http://{Name}',scope:'C'}];
+tx=DT.begin(lib,'tpl'); console.log('add',DT.applyTemplate(lib,lib.comps,tpl,'add',tx),'fill',DT.applyTemplate(lib,lib.comps,tpl,'fill',tx),'order',DT.applyTemplate(lib,lib.comps,tpl,'order',tx)); DT.commit(lib,tx);
+console.log(DT.validate(lib,'windows-1251').filter(x=>x.lvl==='err').slice(0,4));
+const out=DT.build(lib); const e=DT.encode(out,'windows-1251'); console.log('bad chars',e.bad);
+const lib2=DT.load(new TextDecoder('windows-1251').decode(e.bytes));
+console.log('comps',lib.comps.length,'->',lib2.comps.length, lib2.hint, lib2.subfolders);
+const a2=lib2.comps[0]; console.log(a2.d.Value,a2.d.Verification,a2.d.PatPossibleNames,a2.d.Subfolder,a2.d.Category,a2.d.Model3DVar); console.log(a2.uf.slice(0,3),a2.uf.slice(-3),a2.puf.slice(0,2));
+console.log(lib2.comps.map(x=>x.d.Name).slice(0,8));
+// undo everything
+DT.undo(lib); DT.undo(lib); console.log('after undo identical', DT.build(lib)===text, lib.comps.length);
+DT.redo(lib); console.log('redo ok', lib.comps.length, a.d.Value);
+fs.writeFileSync(require('path').join(require('os').tmpdir(),'dtlib_edited.asc'),e.bytes);
