@@ -3,7 +3,7 @@
 Автономный однофайловый HTML-редактор библиотек DipTrace в XML-формате: файлы открываются и сохраняются напрямую, без промежуточного `.asc`. Работает офлайн; откройте `dist/Редактор-баз-DipTrace-XML.html` в Chrome, Edge или Comet (для записи на место нужен File System Access API).
 
 ## Установка и запуск
-1. Скачайте `diptrace-xml-editor.html` из раздела [Releases](https://github.com/wadi-li/diptrace-lib-editor/releases/latest) (или `dist/Редактор-баз-DipTrace-XML.html` из репозитория — это тот же файл). Установка не нужна, интернет не нужен.
+1. Откройте [последний выпуск](https://github.com/wadi-li/diptrace-lib-editor/releases/latest) и скачайте по ссылке «Скачать» файл `Редактор-баз-DipTrace-XML.html` (≈4,5 МБ; он же — `xml/dist/` в архиве «Source code» и в репозитории). Установка не нужна, интернет не нужен.
 2. Положите файл в любую папку, например `C:\Users\limar\OneDrive\DipTrace\tools\`, и откройте двойным щелчком в **Chrome, Edge или Comet** (Firefox и Safari не умеют записывать в папки — там файлы только скачиваются).
 3. Нажмите **«Папки…» → «Подключить папку DipTrace…»**, выберите `C:\Users\limar\OneDrive\DipTrace`, подтвердите путь Windows и разрешите браузеру просмотр и изменение файлов. Базы из `lib\` загрузятся автоматически, `models3d\` проиндексируется.
 4. Для стандартных моделей DipTrace: **«Добавить папку только для чтения…»** → `C:\Program Files\DipTrace\models3d` (нужно повторять в каждом сеансе).
