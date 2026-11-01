@@ -1,6 +1,6 @@
 # Редактор библиотек DipTrace (.asc ⇄ Excel/CSV)
 
-> **XML-версия:** редактор для `.elixml`/`.libxml` с кросс-проверкой и 3D-просмотром STEP — в папке [`xml/`](xml/README.md).
+> **XML-версия** (`.elixml`/`.libxml` на месте, кросс-проверка, 3D-просмотр STEP): скачайте `diptrace-xml-editor.html` из [Releases](https://github.com/wadi-li/diptrace-lib-editor/releases/latest) и откройте в Chrome, Edge или Comet → «Папки…» → «Подключить папку DipTrace…». Подробнее — [`xml/README.md`](xml/README.md#установка-и-запуск).
 
 Автономный однофайловый HTML-инструмент для массового заполнения библиотек компонентов **DipTrace** (проверено на 5.0.3, формат `DipTrace-ElementLibrary 31`) и обратной выгрузки в ASCII-формат для импорта в DipTrace.
 
