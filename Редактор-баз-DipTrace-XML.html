@@ -1191,10 +1191,19 @@ const FSX = (() => {
   // Резервная копия рядом: <папка>\_backup\имя.ГГГГММДД_ччммсс.ext
   async function backup(root, rel, bytes) {
     const parts = norm(rel).split('\\'); const name = parts.pop();
-    const b = name.replace(/(\.[^.]+)$/, '.' + stamp() + '$1');
-    await writeRel(root, [...parts, '_backup', b].join('\\'), bytes);
-    root.files.delete([...parts, '_backup', b].join('\\').toLowerCase());
-    return [...parts, '_backup', b].join('\\');
+    const dir = await dirOf(root, [...parts, '_backup'].join('\\'), true);
+    let filename;
+    for (;;) {
+      filename = name.replace(/(\.[^.]+)$/, '.' + stamp() + '.' + crypto.randomUUID() + '$1');
+      try { await dir.getFileHandle(filename); }
+      catch (error) { if (error.name === 'NotFoundError') break; throw error; }
+    }
+    const handle = await dir.getFileHandle(filename, {create: true});
+    await writeHandle(handle, bytes);
+    const copy = new Uint8Array(await (await handle.getFile()).arrayBuffer());
+    if (copy.length !== bytes.length || !copy.every((v, i) => v === bytes[i]))
+      throw new Error('Проверка резервной копии не прошла');
+    return join(root.win, [...parts, '_backup', filename].join('\\'));
   }
   return { st, DEF, supported, norm, low, join, base, stem, ext, restore, regrant, pick, addRoot, removeRoot, fromFileList, scan, rootFor, varToWin, winToVar, learn, lookup, resolve, byName, list, fileOf, readBytes, readText, decode, writeRel, writeHandle, backup, persist, stamp, INTEREST };
 })();
@@ -2296,7 +2305,7 @@ function addLibText(text, meta) {
   const lib = DT.load(text, { name: meta.name });
   lib.oldPaths = XR.oldPaths(text); learnVars(lib);
   const old = S.libs.find(x => (meta.win && x.win && FSX.low(x.win) === FSX.low(meta.win)) || (!meta.win && x.name === meta.name && !x.win));
-  const E = { id: old ? old.id : 'L' + (++uid), lib, forceDirty: false, ...meta };
+  const E = { id: old ? old.id : 'L' + (++uid), lib, baseline: text, forceDirty: false, ...meta };
   if (old) S.libs.splice(S.libs.indexOf(old), 1, E); else S.libs.push(E);
   S.libs.sort((a, b) => a.lib.kind.localeCompare(b.lib.kind) || a.name.localeCompare(b.name, 'ru'));
   return E;
@@ -2350,15 +2359,35 @@ document.addEventListener('drop', async e => {
 /* ---------- сохранение ---------- */
 async function ensureWrite(h) { try { if ((await h.queryPermission({ mode: 'readwrite' })) === 'granted') return true; return (await h.requestPermission({ mode: 'readwrite' })) === 'granted'; } catch (e) { return false; } }
 async function writeWithBackup(E, text) {
-  // E: { handle, root, rel, name } — запись на место, копия исходного файла в <папка>\_backup\
-  const h = E.handle; if (!h) return false;
-  if (!(await ensureWrite(h))) throw new Error('Нет разрешения на запись в файл ' + E.name);
-  const cur = new Uint8Array(await (await h.getFile()).arrayBuffer());
-  let bk = '';
-  if (E.root && E.root.handle) bk = await FSX.backup(E.root, E.rel, cur);
-  else { const lr = libDirRel(); if (lr && lr.r.handle) bk = FSX.join(lr.r.win, await FSX.backup(lr.r, lr.rel + 'projects\\' + E.name, cur)); }
-  await FSX.writeHandle(h, new Blob([text], { type: 'application/xml' }));
-  return bk || true;
+  const h = E.handle;
+  if (!E.root?.handle || !E.rel) throw new Error('Нет папки для резервной копии');
+  if (!(await ensureWrite(h))) throw new Error('Нет разрешения на запись');
+  // Exclusive mode serializes cooperating browser writers until close or abort.
+  const writer = await h.createWritable({mode: 'exclusive'});
+  try {
+    const read = async () => new Uint8Array(await (await h.getFile()).arrayBuffer());
+    const current = await read();
+    if (FSX.decode(current) !== E.baseline) throw new Error('Файл изменился после открытия');
+    const backup = await FSX.backup(E.root, E.rel, current);
+    await writer.write(new Blob([text]));
+    const latest = await read();
+    if (latest.length !== current.length || !latest.every((v,i) => v === current[i]))
+      throw new Error('Файл изменился во время сохранения');
+    await writer.close();
+    E.baseline = text;
+    return backup;
+  } catch (error) {
+    await writer.abort().catch(() => {});
+    throw error;
+  }
+}
+async function offerCopy(E, text, reason) {
+  const choice = await modal(E.name, '<p>' + esc(reason) + '</p>', [
+    {t:'Вернуться к редактированию', v:0}, {t:'Скачать отдельную копию', v:1}
+  ]);
+  if (choice !== 1) return 'Требует внимания: ' + reason;
+  download(new Blob([text]), E.name.replace(/(\.[^.]+)$/, '_' + FSX.stamp() + '$1'));
+  return 'Копия отправлена на скачивание; исходный файл требует внимания';
 }
 async function confirmErrors(E) {
   const v = DT.validate(E.lib).filter(x => x.lvl === 'err'); if (!v.length) return true;
@@ -2366,7 +2395,7 @@ async function confirmErrors(E) {
   return r === 1;
 }
 async function saveEntry(E, as) {
-  if (!(await confirmErrors(E))) return false;
+  if (!(await confirmErrors(E))) return 'Пропущено при проверке';
   const text = DT.build(E.lib);
   try {
     if (as) {
@@ -2374,22 +2403,39 @@ async function saveEntry(E, as) {
       else download(new Blob([text], { type: 'application/xml' }), E.name.replace(/(\.[^.]+)$/, '_' + stamp() + '$1'));
       return true;
     }
-    if (E.handle) { const bk = await writeWithBackup(E, text); toast(`Сохранено: ${E.name}` + (typeof bk === 'string' ? ` · копия: ${bk}` : ''), 4500); }
-    else { download(new Blob([text], { type: 'application/xml' }), E.name); toast('Файл выгружен загрузкой: папка не подключена, запись на место невозможна', 4500); }
-  } catch (er) { if (er.name !== 'AbortError') await modal('Ошибка сохранения', `<p class="err">${esc(er.message)}</p>`); return false; }
+    if (!E.handle) return await offerCopy(E, text, 'Файл открыт без доступа к записи');
+    E.lastBackup = await writeWithBackup(E, text);
+    toast('Сохранено: ' + E.name + ' · копия: ' + E.lastBackup);
+  } catch (error) {
+    if (as) { if (error.name !== 'AbortError') await modal(E.name, esc(error.message)); return false; }
+    return await offerCopy(E, text, error.message);
+  }
+  if (DT.build(E.lib) !== text) return 'Сохранено; появились новые правки · копия: ' + E.lastBackup;
   const keep = S.E === E && S.cur ? rowName(S.cur) : null;
   const lib = DT.load(text, E.lib.info); lib.oldPaths = XR.oldPaths(text); E.lib = lib; E.forceDirty = false;
   if (S.E === E) { const r = keep ? lib.rows.find(x => rowName(x) === keep) : null; selectLib(E, r && r.id); }
-  libsChanged(); return true;
+  libsChanged(); return 'Сохранено · копия: ' + E.lastBackup;
 }
 $('#bSave').onclick = () => S.E && saveEntry(S.E);
 $('#bSaveAs').onclick = () => S.E && saveEntry(S.E, true);
 $('#bSaveAll').onclick = async () => {
   const L = S.libs.filter(entryDirty), P = S.prjs.filter(prjDirty);
   if (!L.length && !P.length) return;
-  if (await modal('Сохранить всё', `<p>Будут сохранены на место (копии исходных — в <code>_backup</code>):</p><ul>${L.map(E => `<li>${esc(E.win || E.name)}${E.handle ? '' : ' <span class="muted">(загрузкой)</span>'}</li>`).join('')}${P.map(X => `<li>${esc(X.name)}${X.handle ? '' : ' <span class="muted">(загрузкой)</span>'}</li>`).join('')}</ul>`, [{ t: 'Отмена', v: 0 }, { t: 'Сохранить', v: 1, pri: true }]) !== 1) return;
-  for (const E of L) await saveEntry(E);
-  for (const X of P) await saveProject(X);
+  const entries = [...L, ...P];
+  const preview = entries.map(e => {
+    const summary = e.lib ? 'Изменено записей: ' + e.lib.rows.filter(DT.compChanged).length +
+      (e.forceDirty ? ' · исправлены пути' : '') + (DT.isDirty(e.lib) ? ' · изменения библиотеки' : '') : 'Исправлены пути проекта';
+    return '<li>' + esc(e.win || e.name) + ' — ' + summary + '</li>';
+  });
+  if (await modal('Сохранить всё', '<ul>' + preview.join('') + '</ul>', [{t:'Отмена',v:0},{t:'Сохранить',v:1}]) !== 1) return;
+  const results = [];
+  for (const e of entries) {
+    let outcome;
+    try { outcome = e.lib ? await saveEntry(e) : await saveProject(e); }
+    catch (error) { outcome = 'Требует внимания: ' + error.message; }
+    results.push('<li>' + esc(e.win || e.name) + ' — ' + esc(outcome) + '</li>');
+  }
+  await modal('Результат сохранения', '<ul>' + results.join('') + '</ul>');
 };
 document.addEventListener('keydown', e => { const ctl = e.ctrlKey || e.metaKey; if (ctl && (e.key === 's' || e.key === 'ы')) { e.preventDefault(); if (e.shiftKey) $('#bSaveAll').click(); else if (S.E) saveEntry(S.E); } });
 window.addEventListener('beforeunload', e => { if (S.libs.some(entryDirty) || S.prjs.some(prjDirty)) { e.preventDefault(); e.returnValue = ''; } });
@@ -2461,7 +2507,7 @@ $('#fDirRO').addEventListener('change', e => { const fs = [...e.target.files]; e
 async function addProjectText(text, meta) {
   const prj = XR.parseProject(text, { name: meta.name });
   const old = S.prjs.find(x => x.name === meta.name);
-  const X = { id: old ? old.id : 'P' + (++uid), prj, text, dirty: false, ...meta };
+  const X = { id: old ? old.id : 'P' + (++uid), prj, text, baseline: text, dirty: false, ...meta };
   if (old) S.prjs.splice(S.prjs.indexOf(old), 1, X); else S.prjs.push(X);
   if (meta.handle) persistProjects();
   libsChanged(); return X;
@@ -2478,11 +2524,15 @@ async function restoreProjects(ask) {
   }
 }
 async function saveProject(X) {
+  const text = X.text;
   try {
-    if (X.handle) { const bk = await writeWithBackup({ handle: X.handle, root: X.root || null, rel: X.rel || '', name: X.name }, X.text); toast(`Сохранено: ${X.name}` + (typeof bk === 'string' ? ` · копия: ${bk}` : ''), 4500); }
-    else { download(new Blob([X.text], { type: 'application/xml' }), X.name); toast('Проект выгружен загрузкой (нет доступа к файлу на месте)', 4500); }
-    X.dirty = false; libsChanged(); return true;
-  } catch (er) { await modal('Ошибка сохранения проекта', `<p class="err">${esc(er.message)}</p>`); return false; }
+    if (!X.handle) return await offerCopy(X, text, 'Проект открыт без доступа к записи');
+    const backup = await writeWithBackup(X, text);
+    X.dirty = X.text !== text;
+    libsChanged();
+    toast('Сохранено: ' + X.name + ' · копия: ' + backup);
+    return 'Сохранено · копия: ' + backup;
+  } catch (error) { return await offerCopy(X, text, error.message); }
 }
 async function addProjectsPicker() {
   if (window.showOpenFilePicker) {
